@@ -1,0 +1,7 @@
+target/
+*.exe
+*.log
+last-error.txt
+config.toml
+models/*.tzf
+models/*.joining
