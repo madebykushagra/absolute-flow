@@ -23,7 +23,7 @@ struct Worker {
     cfg: Config,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
-    stream: Option<cpal::Stream>,
+    mic: Option<crate::audio::Mic>,
     pre: VecDeque<f32>,
     last: String,
 }
@@ -32,7 +32,7 @@ pub fn spawn(hwnd: isize, cfg: Config) -> Sender<Msg> {
     let (tx, rx) = channel();
     let own = tx.clone();
     // built on its own thread: an audio stream cannot move between threads
-    std::thread::spawn(move || Worker { hwnd, cfg, tx: own, rx, stream: None, pre: VecDeque::new(), last: String::new() }.run());
+    std::thread::spawn(move || Worker { hwnd, cfg, tx: own, rx, mic: None, pre: VecDeque::new(), last: String::new() }.run());
     tx
 }
 
@@ -51,23 +51,58 @@ impl Worker {
         }
     }
 
-    fn open_mic(&mut self) -> bool {
-        if self.stream.is_none() {
+    /// Set the mic up ahead of time, so a key press only has to start it.
+    fn prepare_mic(&mut self) -> Result<(), String> {
+        if self.mic.is_none() {
             let tx = self.tx.clone();
-            match crate::audio::open(&self.cfg.audio.device, move |c| {
+            self.mic = Some(crate::audio::open(&self.cfg.audio.device, move |c| {
                 let _ = tx.send(Msg::Audio(c));
-            }) {
-                Ok(s) => self.stream = Some(s),
-                Err(e) => self.error(e),
-            }
+            })?);
         }
-        self.stream.is_some()
+        Ok(())
     }
 
+    fn open_mic(&mut self) -> bool {
+        if self.mic.as_ref().is_some_and(|m| m.stale(&self.cfg.audio.device)) {
+            self.mic = None;
+        }
+        // if the prepared mic will not start, set it up afresh once
+        let mut result = self.start_mic();
+        if result.is_err() {
+            self.mic = None;
+            result = self.start_mic();
+        }
+        match result {
+            Ok(()) => true,
+            Err(e) => {
+                self.mic = None;
+                self.error(e);
+                false
+            }
+        }
+    }
+
+    fn start_mic(&mut self) -> Result<(), String> {
+        self.prepare_mic()?;
+        self.mic.as_ref().map_or(Ok(()), |m| m.play())
+    }
+
+    /// Stop listening but stay set up.
     fn mic_idle(&mut self) {
         if !self.cfg.audio.keep_open {
-            self.stream = None;
+            if self.mic.as_ref().is_some_and(|m| m.pause().is_err()) {
+                self.mic = None;
+            }
             self.pre.clear();
+        }
+    }
+
+    /// Ready the mic while idle; errors are reported when you actually dictate.
+    fn warm_mic(&mut self) {
+        if self.cfg.audio.keep_open {
+            self.open_mic();
+        } else {
+            let _ = self.prepare_mic();
         }
     }
 
@@ -76,13 +111,11 @@ impl Worker {
             engine.set_threads(cfg.engine.threads);
         }
         if cfg.audio.device != self.cfg.audio.device || cfg.audio.keep_open != self.cfg.audio.keep_open {
-            self.stream = None;
+            self.mic = None;
             self.pre.clear();
         }
         self.cfg = cfg;
-        if self.cfg.audio.keep_open {
-            self.open_mic();
-        }
+        self.warm_mic();
     }
 
     fn run(mut self) {
@@ -90,9 +123,7 @@ impl Worker {
             Ok(e) => e,
             Err(e) => return self.error(e),
         };
-        if self.cfg.audio.keep_open {
-            self.open_mic();
-        }
+        self.warm_mic();
         // Keys pressed while the model was loading are stale.
         while self.rx.try_recv().is_ok() {}
         self.state(State::Idle);

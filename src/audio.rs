@@ -1,6 +1,8 @@
 // Made by Kushagra
 //! Microphone capture, resampling to 16 kHz mono, and WAV reading for tests.
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const RATE: u32 = 16_000;
 
@@ -49,8 +51,35 @@ pub fn device_names() -> Vec<String> {
     cpal::default_host().input_devices().map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default()
 }
 
-/// Open the mic; `sink` receives 16 kHz mono chunks until the stream is dropped.
-pub fn open(device: &str, mut sink: impl FnMut(Vec<f32>) + Send + 'static) -> Result<cpal::Stream, String> {
+/// The Windows default mic's name. Much cheaper than listing every device.
+pub fn default_name() -> Option<String> {
+    cpal::default_host().default_input_device().and_then(|d| d.name().ok())
+}
+
+/// A mic that is set up and ready. Setting it up is the slow part; `play` and `pause` are quick.
+pub struct Mic {
+    stream: cpal::Stream,
+    name: Option<String>,
+    broken: Arc<AtomicBool>,
+}
+
+impl Mic {
+    pub fn play(&self) -> Result<(), String> {
+        self.stream.play().map_err(|e| format!("Microphone: {e}"))
+    }
+
+    pub fn pause(&self) -> Result<(), String> {
+        self.stream.pause().map_err(|e| format!("Microphone: {e}"))
+    }
+
+    /// Unplugged, failed, or (when following the Windows default) no longer the default.
+    pub fn stale(&self, device: &str) -> bool {
+        self.broken.load(Ordering::Relaxed) || (device.is_empty() && default_name() != self.name)
+    }
+}
+
+/// Set up the mic without starting it; `sink` receives 16 kHz mono chunks while it plays.
+pub fn open(device: &str, mut sink: impl FnMut(Vec<f32>) + Send + 'static) -> Result<Mic, String> {
     let host = cpal::default_host();
     // Listing devices is slow and this runs on every key press, so only do it to find a chosen mic.
     let chosen = if device.is_empty() { None } else { host.input_devices().ok().and_then(|mut d| d.find(|d| d.name().is_ok_and(|n| n == device))) };
@@ -69,19 +98,24 @@ pub fn open(device: &str, mut sink: impl FnMut(Vec<f32>) + Send + 'static) -> Re
             sink(out);
         }
     };
-    let err = |e| eprintln!("audio stream: {e}");
+    let name = dev.name().ok();
+    let broken = Arc::new(AtomicBool::new(false));
+    let flag = broken.clone();
+    let err = move |e| {
+        eprintln!("audio stream: {e}");
+        flag.store(true, Ordering::Relaxed);
+    };
     let sc = cfg.config();
     use cpal::SampleFormat as F;
     let stream = match cfg.sample_format() {
-        F::F32 => dev.build_input_stream(&sc, move |d: &[f32], _: &_| feed(&mut d.iter().copied()), err, None),
-        F::I16 => dev.build_input_stream(&sc, move |d: &[i16], _: &_| feed(&mut d.iter().map(|&s| s as f32 / 32768.0)), err, None),
-        F::U16 => dev.build_input_stream(&sc, move |d: &[u16], _: &_| feed(&mut d.iter().map(|&s| (s as f32 - 32768.0) / 32768.0)), err, None),
-        F::I32 => dev.build_input_stream(&sc, move |d: &[i32], _: &_| feed(&mut d.iter().map(|&s| s as f32 / 2147483648.0)), err, None),
+        F::F32 => dev.build_input_stream(&sc, move |d: &[f32], _: &_| feed(&mut d.iter().copied()), err.clone(), None),
+        F::I16 => dev.build_input_stream(&sc, move |d: &[i16], _: &_| feed(&mut d.iter().map(|&s| s as f32 / 32768.0)), err.clone(), None),
+        F::U16 => dev.build_input_stream(&sc, move |d: &[u16], _: &_| feed(&mut d.iter().map(|&s| (s as f32 - 32768.0) / 32768.0)), err.clone(), None),
+        F::I32 => dev.build_input_stream(&sc, move |d: &[i32], _: &_| feed(&mut d.iter().map(|&s| s as f32 / 2147483648.0)), err.clone(), None),
         f => return Err(format!("Unsupported microphone format {f:?}")),
     }
     .map_err(|e| format!("Microphone: {e}"))?;
-    stream.play().map_err(|e| format!("Microphone: {e}"))?;
-    Ok(stream)
+    Ok(Mic { stream, name, broken })
 }
 
 /// 16-bit PCM WAV at any rate / channel count -> 16 kHz mono.
