@@ -2,6 +2,10 @@
 
 Talk instead of type. Hold a key, speak, and your words appear where your cursor is. It works offline, in English.
 
+## Download
+
+[Get the latest version](https://github.com/madebykushagra/absolute-flow/releases/latest). Windows may warn that the app is unrecognised because it isn't code-signed: choose **More info**, then **Run anyway**.
+
 ## Using it
 
 1. Keep the app in a folder you own, such as Documents (not Program Files).
