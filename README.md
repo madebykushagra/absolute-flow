@@ -10,7 +10,7 @@ Talk instead of type. Hold a key, speak, and your words appear where your cursor
 
 1. Unzip the download into a folder you own, such as Documents (not Program Files).
 2. Run `Absolute Flow.exe`. Settings open the first time, and the app then lives in the tray.
-3. Click into any app, hold **Right Ctrl**, speak, and let go. (With toggle mode on, tap to start and tap to stop.)
+3. Click into any app, hold **Right Ctrl**, speak, and let go. (Settings also offers press to start and press to stop, or **Hold or double-tap**: hold to talk, or tap twice to record hands-free and tap once to stop.)
 
 ## If something's off
 

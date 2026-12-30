@@ -160,9 +160,17 @@ impl Ui {
             });
             hint(ui, t, "Any key, combination, or middle / side mouse button. Press, then release.");
             ui.horizontal_wrapped(|ui| {
-                ui.radio_value(&mut self.cfg.hotkey.toggle, false, "Hold to talk");
-                ui.radio_value(&mut self.cfg.hotkey.toggle, true, "Press to start, press to stop");
+                let h = &mut self.cfg.hotkey;
+                let mut mode = if h.double_tap { 2 } else { h.toggle as u8 };
+                ui.radio_value(&mut mode, 0, "Hold to talk");
+                ui.radio_value(&mut mode, 1, "Press to start, press to stop");
+                ui.radio_value(&mut mode, 2, "Hold or double-tap");
+                h.toggle = mode == 1;
+                h.double_tap = mode == 2;
             });
+            if self.cfg.hotkey.double_tap {
+                hint(ui, t, "Hold to talk and release to stop. Or double-tap to start, then tap once to stop.");
+            }
             ui.checkbox(&mut self.cfg.hotkey.swallow, "Hide the hotkey from other apps");
             hint(ui, t, "Esc cancels a recording.");
         });

@@ -25,6 +25,8 @@ pub struct Hotkey {
     pub keys: Vec<u32>,
     pub cancel_key: u32,
     pub toggle: bool,
+    /// Hold to talk, or double-tap to record hands-free. Takes priority over `toggle`.
+    pub double_tap: bool,
     /// Keep the hotkey from reaching the focused app.
     pub swallow: bool,
 }
@@ -138,7 +140,7 @@ impl Default for Config {
 }
 impl Default for Hotkey {
     fn default() -> Self {
-        Hotkey { keys: vec![0xA3], cancel_key: 0x1B, toggle: false, swallow: true } // Right Ctrl, Esc
+        Hotkey { keys: vec![0xA3], cancel_key: 0x1B, toggle: false, double_tap: false, swallow: true } // Right Ctrl, Esc
     }
 }
 impl Default for Theme {

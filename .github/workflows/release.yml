@@ -26,8 +26,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v0.1.0 >/dev/null 2>&1; then
-            gh release upload v0.1.0 AbsoluteFlow.zip --clobber
+          version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" AbsoluteFlow.zip --clobber
           else
-            gh release create v0.1.0 AbsoluteFlow.zip --title "Absolute Flow 0.1.0" --notes "Made by Kushagra"
+            gh release create "$tag" AbsoluteFlow.zip --title "Absolute Flow $version" --notes "Made by Kushagra"
           fi

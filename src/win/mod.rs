@@ -6,9 +6,10 @@ mod worker;
 
 use crate::logo::{BLACK, GREY, WHITE};
 use crate::config::{self, Config};
-use crate::keys::{Combo, Edge};
+use crate::keys::{Action, Combo, DOUBLE_TAP_MS, Edge, Hybrid};
 use std::cell::RefCell;
 use std::sync::mpsc::Sender;
+use std::time::Instant;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -23,6 +24,7 @@ pub const WM_STATE: u32 = WM_APP + 1; // wparam: State
 pub const WM_ERROR: u32 = WM_APP + 2; // lparam: Box<String>
 const WM_TRAY: u32 = WM_APP + 3;
 const WM_EDGE: u32 = WM_APP + 4; // wparam: 1 pressed, 0 released, 2 cancel
+const TAP_TIMER: usize = 2; // timer 1 watches the config
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum State {
@@ -47,6 +49,7 @@ struct App {
     tx: Sender<worker::Msg>,
     state: State,
     combo: Combo,
+    hybrid: Hybrid,
     paused: bool,
     overlay: overlay::Overlay,
     icons: [HICON; 3],
@@ -95,6 +98,7 @@ pub fn run() {
             tx,
             state: State::Loading,
             combo: Combo::default(),
+            hybrid: Hybrid::default(),
             paused: false,
             icons,
             settings: None,
@@ -130,6 +134,7 @@ fn on_key(vk: u32, down: bool) -> bool {
             return false;
         }
         if down && vk == a.cfg.hotkey.cancel_key && a.state == State::Recording {
+            a.hybrid.reset();
             unsafe { PostMessageW(a.hwnd, WM_EDGE, 2, 0) };
             return true;
         }
@@ -185,6 +190,13 @@ impl App {
     fn edge(&mut self, what: usize) {
         use worker::Msg;
         let recording = self.state == State::Recording;
+        if self.cfg.hotkey.double_tap && what != 2 {
+            let now = Instant::now();
+            let action = if what == 1 { self.hybrid.press(now) } else { self.hybrid.release(now) };
+            unsafe { KillTimer(self.hwnd, TAP_TIMER) };
+            self.act(action);
+            return;
+        }
         match (what, self.cfg.hotkey.toggle) {
             (2, _) if recording => {
                 let _ = self.tx.send(Msg::Cancel);
@@ -202,7 +214,32 @@ impl App {
         }
     }
 
+    fn act(&mut self, action: Action) {
+        use worker::Msg;
+        let msg = match action {
+            Action::Start => Msg::Start,
+            Action::Stop => Msg::Stop,
+            Action::Cancel => Msg::Cancel,
+            Action::Wait => {
+                unsafe { SetTimer(self.hwnd, TAP_TIMER, DOUBLE_TAP_MS, None) };
+                return;
+            }
+            Action::None => return,
+        };
+        let _ = self.tx.send(msg);
+    }
+
+    /// The double-tap window closed without a second press.
+    fn tap_timeout(&mut self) {
+        unsafe { KillTimer(self.hwnd, TAP_TIMER) };
+        let action = self.hybrid.timeout();
+        self.act(action);
+    }
+
     fn set_state(&mut self, s: State) {
+        if matches!(self.state, State::Recording | State::Loading) && s != State::Recording {
+            self.hybrid.ended();
+        }
         self.state = s;
         self.tray(NIM_MODIFY);
         self.overlay.refresh(&self.cfg, s);
@@ -230,7 +267,10 @@ impl App {
             State::Loading => "loading".into(),
             State::Recording => "listening".into(),
             State::Working => "transcribing".into(),
-            State::Idle => format!("hold {}", crate::keys::combo(&self.cfg.hotkey.keys)),
+            State::Idle => {
+                let how = if self.cfg.hotkey.double_tap { "hold or double-tap" } else { "hold" };
+                format!("{how} {}", crate::keys::combo(&self.cfg.hotkey.keys))
+            }
         };
         let tip = wide(&format!("{} - {status}", self.cfg.app_name));
         let n = tip.len().min(127);
@@ -254,7 +294,13 @@ impl App {
             return;
         }
         self.stamp = stamp;
+        let old_mode = (self.cfg.hotkey.toggle, self.cfg.hotkey.double_tap);
         self.cfg = Config::load();
+        if old_mode != (self.cfg.hotkey.toggle, self.cfg.hotkey.double_tap) {
+            // a recording started under the old mode cannot be stopped by the new one
+            self.hybrid.reset();
+            let _ = self.tx.send(worker::Msg::Cancel);
+        }
         self.combo.reset();
         let _ = self.tx.send(worker::Msg::Reload(Box::new(self.cfg.clone())));
         let t = &self.cfg.theme;
@@ -325,6 +371,7 @@ fn menu(hwnd: HWND) {
         3 => {
             a.paused = !a.paused;
             a.combo.reset();
+            a.hybrid.reset();
             let _ = a.tx.send(worker::Msg::Cancel);
             a.tray(NIM_MODIFY);
         }
@@ -357,7 +404,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 _ => {}
             },
             WM_TIMER => {
-                with(|a| a.reload());
+                with(|a| if wp == TAP_TIMER { a.tap_timeout() } else { a.reload() });
             }
             WM_DESTROY => PostQuitMessage(0),
             _ => {

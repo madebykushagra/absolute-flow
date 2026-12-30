@@ -1,5 +1,6 @@
 // Made by Kushagra
-//! Key names and the push-to-talk state machine (no OS calls, so it can be tested).
+//! Key names and the push-to-talk state machines (no OS calls, so they can be tested).
+use std::time::{Duration, Instant};
 
 pub fn name(vk: u32) -> String {
     let s = match vk {
@@ -74,9 +75,118 @@ impl Combo {
     }
 }
 
+/// A hotkey released sooner than this was a tap, not a hold.
+pub const TAP_MS: u64 = 300;
+/// How long after a tap the second press still counts as a double-tap.
+pub const DOUBLE_TAP_MS: u32 = 350;
+
+/// What "Hold or double-tap" mode asks the app to do.
+#[derive(PartialEq, Debug, Clone, Copy)]
+pub enum Action {
+    None,
+    Start,
+    Stop,
+    Cancel,
+    /// A lone tap so far: keep recording and wait `DOUBLE_TAP_MS` for the second press.
+    Wait,
+}
+
+#[derive(Default, PartialEq, Debug, Clone, Copy)]
+enum Phase {
+    #[default]
+    Idle,
+    Held(Instant),
+    Tapped,
+    HandsFree,
+}
+
+/// Hold to talk, or double-tap to record hands-free and tap once to stop.
+#[derive(Default)]
+pub struct Hybrid {
+    phase: Phase,
+}
+
+impl Hybrid {
+    pub fn press(&mut self, now: Instant) -> Action {
+        let (phase, action) = match self.phase {
+            // recording starts on the first press, so the first word is not lost
+            Phase::Idle | Phase::Held(_) => (Phase::Held(now), Action::Start),
+            Phase::Tapped => (Phase::HandsFree, Action::None),
+            Phase::HandsFree => (Phase::Idle, Action::Stop),
+        };
+        self.phase = phase;
+        action
+    }
+
+    pub fn release(&mut self, now: Instant) -> Action {
+        let Phase::Held(since) = self.phase else { return Action::None };
+        if now.duration_since(since) < Duration::from_millis(TAP_MS) {
+            self.phase = Phase::Tapped;
+            Action::Wait
+        } else {
+            self.phase = Phase::Idle;
+            Action::Stop
+        }
+    }
+
+    /// No second press arrived in time.
+    pub fn timeout(&mut self) -> Action {
+        if self.phase != Phase::Tapped {
+            return Action::None;
+        }
+        self.phase = Phase::Idle;
+        Action::Cancel
+    }
+
+    /// The recording ended by itself (time limit, microphone error).
+    pub fn ended(&mut self) {
+        if self.phase == Phase::HandsFree {
+            self.phase = Phase::Idle;
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.phase = Phase::Idle;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn ms(t: Instant, n: u64) -> Instant {
+        t + Duration::from_millis(n)
+    }
+    #[test]
+    fn hybrid_hold() {
+        let (mut h, t) = (Hybrid::default(), Instant::now());
+        assert_eq!(h.press(t), Action::Start);
+        assert_eq!(h.release(ms(t, 2000)), Action::Stop);
+        assert_eq!(h.timeout(), Action::None);
+    }
+    #[test]
+    fn hybrid_double_tap_then_one_tap() {
+        let (mut h, t) = (Hybrid::default(), Instant::now());
+        assert_eq!(h.press(t), Action::Start);
+        assert_eq!(h.release(ms(t, 100)), Action::Wait);
+        assert_eq!(h.press(ms(t, 200)), Action::None);
+        assert_eq!(h.release(ms(t, 900)), Action::None); // even a slow second press stays hands-free
+        assert_eq!(h.timeout(), Action::None);
+        assert_eq!(h.press(ms(t, 5000)), Action::Stop);
+        assert_eq!(h.release(ms(t, 5100)), Action::None);
+        assert_eq!(h.press(ms(t, 6000)), Action::Start);
+    }
+    #[test]
+    fn hybrid_single_tap_and_outside_end() {
+        let (mut h, t) = (Hybrid::default(), Instant::now());
+        h.press(t);
+        h.release(ms(t, 100));
+        assert_eq!(h.timeout(), Action::Cancel);
+        h.press(ms(t, 1000));
+        h.release(ms(t, 1100));
+        h.press(ms(t, 1200));
+        h.ended();
+        assert_eq!(h.press(ms(t, 9000)), Action::Start);
+    }
     #[test]
     fn single_and_combo() {
         let mut c = Combo::default();
