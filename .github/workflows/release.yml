@@ -1,0 +1,33 @@
+name: Release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          cargo +stable-x86_64-pc-windows-gnu build --release
+          mkdir -p "out/Absolute Flow"
+          cp target/release/AbsoluteFlow.exe "out/Absolute Flow/Absolute Flow.exe"
+          cp -r models README.md LICENSE.txt LICENSE-EXCEPTION.md "out/Absolute Flow/"
+          git archive -o "out/Absolute Flow/source.zip" HEAD src vendor assets Cargo.toml Cargo.lock build.rs LICENSE.txt
+          cd out && 7z a -tzip ../AbsoluteFlow.zip "Absolute Flow" 
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v0.1.0 >/dev/null 2>&1; then
+            gh release upload v0.1.0 AbsoluteFlow.zip --clobber
+          else
+            gh release create v0.1.0 AbsoluteFlow.zip --title "Absolute Flow 0.1.0" --notes "Made by Kushagra"
+          fi
