@@ -8,7 +8,7 @@ Talk instead of type. Hold a key, speak, and your words appear where your cursor
 
 ## Using it
 
-1. Keep the app in a folder you own, such as Documents (not Program Files).
+1. Unzip the download into a folder you own, such as Documents (not Program Files).
 2. Run `Absolute Flow.exe`. Settings open the first time, and the app then lives in the tray.
 3. Click into any app, hold **Right Ctrl**, speak, and let go. (With toggle mode on, tap to start and tap to stop.)
 
@@ -19,7 +19,7 @@ Talk instead of type. Hold a key, speak, and your words appear where your cursor
 - **First word missing:** turn on Settings > Audio > Keep the mic open.
 - **Administrator windows:** a normal app can't type into them.
 
-## Building it yourself
+## For developers
 
 `cargo build --release` (not tested with MSVC). Put the `models` folder next to the built app.
 
