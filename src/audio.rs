@@ -52,10 +52,9 @@ pub fn device_names() -> Vec<String> {
 /// Open the mic; `sink` receives 16 kHz mono chunks until the stream is dropped.
 pub fn open(device: &str, mut sink: impl FnMut(Vec<f32>) + Send + 'static) -> Result<cpal::Stream, String> {
     let host = cpal::default_host();
-    let dev = host
-        .input_devices()
-        .ok()
-        .and_then(|mut d| d.find(|d| !device.is_empty() && d.name().is_ok_and(|n| n == device)))
+    // Listing devices is slow and this runs on every key press, so only do it to find a chosen mic.
+    let chosen = if device.is_empty() { None } else { host.input_devices().ok().and_then(|mut d| d.find(|d| d.name().is_ok_and(|n| n == device))) };
+    let dev = chosen
         .or_else(|| host.default_input_device())
         .ok_or("No microphone found")?;
     let cfg = dev.default_input_config().map_err(|e| format!("Microphone: {e}"))?;
