@@ -4,7 +4,7 @@ Talk instead of type. Hold a key, speak, and your words appear where your cursor
 
 ## Download
 
-[Get the latest version](https://github.com/madebykushagra/absolute-flow/releases/latest). Windows may warn that the app is unrecognised because it isn't code-signed: choose **More info**, then **Run anyway**.
+[Get the latest version](https://github.com/madebykushagra/absolute-flow/releases/latest) (v0.2.0 ZIP: about 38.3 MB). Windows may warn that the app is unrecognised because it isn't code-signed: choose **More info**, then **Run anyway**.
 
 ## Using it
 
@@ -18,6 +18,18 @@ Talk instead of type. Hold a key, speak, and your words appear where your cursor
 - **No text appears:** allow microphone access for desktop apps in Windows privacy settings.
 - **First word missing:** turn on Settings > Audio > Keep the mic open.
 - **Administrator windows:** a normal app can't type into them.
+
+## Speech recognition and punctuation
+
+The bundled speech-recognition engine is [tinyasr](https://github.com/dkaraush/tinyasr) by dkaraush. It runs offline, and Absolute Flow uses it for English.
+
+Automatic punctuation is on by default. You can turn it off in Settings > Text > Punctuation.
+
+## Privacy
+
+Your speech is recognised on your PC. Absolute Flow's code has no networking: it doesn't send your audio or text anywhere, and it doesn't save your recordings.
+
+The text then goes into the app you're typing in, which handles it from there. By default, text over 200 characters is pasted using the clipboard, so Windows clipboard history or sync, or a clipboard manager, may pick it up. Keeping a transcript history in `history.txt` is off by default.
 
 ## For developers
 
